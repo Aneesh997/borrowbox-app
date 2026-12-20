@@ -1,0 +1,160 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owns(userId) { return signedIn() && request.auth.uid == userId; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function activeUser() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isDisabled', false) != true;
+    }
+    function participant(data) {
+      return activeUser() && (data.ownerId == request.auth.uid || data.borrowerId == request.auth.uid);
+    }
+    function handoverTransition() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let ownerChange = owns(resource.data.ownerId)
+        && changed.hasOnly(['ownerHandoverConfirmed', 'status', 'updatedAt'])
+        && request.resource.data.ownerHandoverConfirmed == true
+        && request.resource.data.borrowerHandoverConfirmed == resource.data.borrowerHandoverConfirmed;
+      let borrowerChange = owns(resource.data.borrowerId)
+        && changed.hasOnly(['borrowerHandoverConfirmed', 'status', 'updatedAt'])
+        && request.resource.data.borrowerHandoverConfirmed == true
+        && request.resource.data.ownerHandoverConfirmed == resource.data.ownerHandoverConfirmed;
+      return resource.data.status == 'Approved'
+        && (ownerChange || borrowerChange)
+        && request.resource.data.status == (request.resource.data.ownerHandoverConfirmed && request.resource.data.borrowerHandoverConfirmed ? 'Active' : 'Approved');
+    }
+    function returnTransition() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let ownerChange = owns(resource.data.ownerId)
+        && changed.hasOnly(['ownerReturnConfirmed', 'status', 'updatedAt'])
+        && request.resource.data.ownerReturnConfirmed == true
+        && request.resource.data.borrowerReturnConfirmed == resource.data.borrowerReturnConfirmed;
+      let borrowerChange = owns(resource.data.borrowerId)
+        && changed.hasOnly(['borrowerReturnConfirmed', 'status', 'updatedAt'])
+        && request.resource.data.borrowerReturnConfirmed == true
+        && request.resource.data.ownerReturnConfirmed == resource.data.ownerReturnConfirmed;
+      return resource.data.status == 'Active'
+        && (ownerChange || borrowerChange)
+        && request.resource.data.status == (request.resource.data.ownerReturnConfirmed && request.resource.data.borrowerReturnConfirmed ? 'Returned' : 'Active');
+    }
+
+    match /users/{userId} {
+      allow read: if owns(userId) || isAdmin();
+      allow create: if owns(userId)
+        && request.resource.data.keys().hasOnly(['uid','fullName','email','profileImageUrl','phoneNumber','community','averageRating','successfulLendingTransactions','reliabilityScore','createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.reliabilityScore == 100
+        && request.resource.data.averageRating == 0.0;
+      allow update: if (owns(userId) && activeUser()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.reliabilityScore == resource.data.reliabilityScore
+        && request.resource.data.averageRating == resource.data.averageRating
+        && request.resource.data.successfulLendingTransactions == resource.data.successfulLendingTransactions
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'community', 'phoneNumber', 'profileImageUrl']))
+        || (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isDisabled', 'moderationUpdatedAt'])
+          && request.resource.data.isDisabled is bool);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if participant(get(/databases/$(database)/documents/borrow_requests/$(requestId)).data) || isAdmin();
+        allow create: if participant(get(/databases/$(database)/documents/borrow_requests/$(requestId)).data)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0;
+        allow update, delete: if false;
+      }
+    }
+
+    function lifecycleItemUpdate(itemId) {
+      let requestId = resource.data.keys().hasAny(['activeRequestId'])
+        ? resource.data.activeRequestId
+        : request.resource.data.activeRequestId;
+      let linkedRequest = getAfter(/databases/$(database)/documents/borrow_requests/$(requestId)).data;
+      return activeUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available', 'activeRequestId'])
+        && linkedRequest.itemId == itemId
+        && participant(linkedRequest)
+        && ((linkedRequest.status == 'Active'
+            && request.resource.data.available == false
+            && request.resource.data.activeRequestId == requestId)
+          || (linkedRequest.status == 'Returned'
+            && request.resource.data.available == true
+            && !request.resource.data.keys().hasAny(['activeRequestId'])));
+    }
+
+    match /items/{itemId} {
+      allow read: if activeUser() || isAdmin();
+      allow create: if activeUser()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.category is string
+        && request.resource.data.condition in ['New', 'Like New', 'Good', 'Fair']
+        && request.resource.data.available is bool;
+      allow update: if (activeUser() && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && (!resource.data.keys().hasAny(['activeRequestId'])
+          || (request.resource.data.activeRequestId == resource.data.activeRequestId
+            && request.resource.data.available == resource.data.available
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','nameLower','category','description','condition','community','ownerName','updatedAt'])))
+        || lifecycleItemUpdate(itemId));
+      allow delete: if isAdmin() || (activeUser() && resource.data.ownerId == request.auth.uid && resource.data.available == true);
+    }
+
+    match /borrow_requests/{requestId} {
+      allow read: if participant(resource.data) || isAdmin();
+      allow create: if activeUser()
+        && request.resource.data.borrowerId == request.auth.uid
+        && request.resource.data.ownerId != request.auth.uid
+        && request.resource.data.status == 'Pending'
+        && exists(/databases/$(database)/documents/items/$(request.resource.data.itemId))
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.ownerId == request.resource.data.ownerId
+        && get(/databases/$(database)/documents/items/$(request.resource.data.itemId)).data.available == true
+        && request.resource.data.startAt is timestamp
+        && request.resource.data.returnAt is timestamp
+        && request.resource.data.returnAt > request.resource.data.startAt;
+      allow update: if (
+          participant(resource.data) && activeUser()
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.borrowerId == resource.data.borrowerId
+          && request.resource.data.itemId == resource.data.itemId
+          && (
+            (owns(resource.data.ownerId) && resource.data.status == 'Pending'
+              && request.resource.data.status in ['Approved', 'Rejected']
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+            || handoverTransition()
+            || returnTransition()
+          )
+        ) || (
+          isAdmin()
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.borrowerId == resource.data.borrowerId
+          && request.resource.data.itemId == resource.data.itemId
+          && resource.data.status == 'Pending'
+          && request.resource.data.status == 'Rejected'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'adminModerated'])
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if participant(get(/databases/$(database)/documents/borrow_requests/$(requestId)).data) || isAdmin();
+        allow create: if participant(get(/databases/$(database)/documents/borrow_requests/$(requestId)).data)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0;
+        allow update, delete: if false;
+      }
+    }
+
+    match /admin_audit_logs/{entryId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.actorUid == request.auth.uid && request.resource.data.action is string && request.resource.data.targetUid is string;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

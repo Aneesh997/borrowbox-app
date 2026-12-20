@@ -1,0 +1,7 @@
+{
+  "name": "borrowbox-admin-tools",
+  "private": true,
+  "type": "module",
+  "scripts": { "set-admin": "node manage-admin.mjs" },
+  "dependencies": { "firebase-admin": "^13.5.0" }
+}

@@ -1,0 +1,22 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "borrow_requests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "itemId", "order": "ASCENDING"},
+        {"fieldPath": "ownerId", "order": "ASCENDING"},
+        {"fieldPath": "status", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "items",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "available", "order": "ASCENDING"},
+        {"fieldPath": "category", "order": "ASCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
