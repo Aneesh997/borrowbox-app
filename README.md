@@ -15,7 +15,6 @@ Developed as the project for **CS4330 – Mobile Application Development**, Scho
 - [Why BorrowBox?](#-why-borrowbox)
 - [Features](#-features)
 - [How Borrowing Works](#-how-borrowing-works)
-- [Screenshots](#-screenshots)
 - [Tech Stack](#-tech-stack)
 - [System Architecture](#-system-architecture)
 - [Data Model](#-data-model)
@@ -84,27 +83,7 @@ A request can never skip a step (for example, it cannot jump from Pending straig
 
 ---
 
-## 📱 Screenshots
 
-> Add your screenshots to a `screenshots/` folder and update the file names below.
-
-| Login | Register | Home |
-|:---:|:---:|:---:|
-| ![Login](screenshots/login.png) | ![Register](screenshots/register.png) | ![Home](screenshots/home.png) |
-
-| Explore | Item Details | Borrow Request |
-|:---:|:---:|:---:|
-| ![Explore](screenshots/explore.png) | ![Item details](screenshots/item_detail.png) | ![Borrow request](screenshots/borrow_request.png) |
-
-| My Requests | Incoming | Confirm Handover |
-|:---:|:---:|:---:|
-| ![My requests](screenshots/my_requests.png) | ![Incoming](screenshots/incoming.png) | ![Handover](screenshots/handover.png) |
-
-| My Listings | Create Item | Profile |
-|:---:|:---:|:---:|
-| ![Listings](screenshots/listings.png) | ![Create item](screenshots/create_item.png) | ![Profile](screenshots/profile.png) |
-
----
 
 ## 🛠 Tech Stack
 
